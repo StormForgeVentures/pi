@@ -11,10 +11,11 @@ const mockState = vi.hoisted(() => ({
 				id?: string;
 				choices?: Array<{ delta: Record<string, unknown>; finish_reason: string | null; usage?: unknown }>;
 				usage?: {
-					prompt_tokens: number;
-					completion_tokens: number;
-					prompt_tokens_details: { cached_tokens: number; cache_write_tokens?: number };
-					completion_tokens_details: { reasoning_tokens: number };
+					prompt_tokens?: number;
+					completion_tokens?: number;
+					total_tokens?: number;
+					prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
+					completion_tokens_details?: { reasoning_tokens?: number };
 				};
 		  }>
 		| undefined,
@@ -1430,6 +1431,83 @@ describe("openai-completions tool_choice", () => {
 		expect(response.usage.input).toBe(10);
 		expect(response.usage.output).toBe(33);
 		expect(response.usage.totalTokens).toBe(43);
+	});
+
+	it("distinguishes omitted usage fields from explicit zero and nonzero reports", async () => {
+		const { compat: _compat, ...baseModel } = getModel("openai", "gpt-4o-mini")!;
+		const model = { ...baseModel, api: "openai-completions" } as const;
+		const cases = [
+			{
+				usage: {},
+				expectedUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 0 },
+				expectedPresence: {
+					input: false,
+					output: false,
+					cacheRead: false,
+					cacheWrite: false,
+					cacheWrite1h: false,
+					reasoning: false,
+					totalTokens: false,
+				},
+			},
+			{
+				usage: {
+					prompt_tokens: 0,
+					completion_tokens: 0,
+					total_tokens: 0,
+					prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 },
+					completion_tokens_details: { reasoning_tokens: 0 },
+				},
+				expectedUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 0 },
+				expectedPresence: {
+					input: true,
+					output: true,
+					cacheRead: true,
+					cacheWrite: true,
+					cacheWrite1h: false,
+					reasoning: true,
+					totalTokens: true,
+				},
+			},
+			{
+				usage: {
+					prompt_tokens: 100,
+					completion_tokens: 5,
+					total_tokens: 105,
+					prompt_tokens_details: { cached_tokens: 50, cache_write_tokens: 30 },
+					completion_tokens_details: { reasoning_tokens: 2 },
+				},
+				expectedUsage: { input: 20, output: 5, cacheRead: 50, cacheWrite: 30, reasoning: 2, totalTokens: 105 },
+				expectedPresence: {
+					input: true,
+					output: true,
+					cacheRead: true,
+					cacheWrite: true,
+					cacheWrite1h: false,
+					reasoning: true,
+					totalTokens: true,
+				},
+			},
+		] as const;
+
+		for (const testCase of cases) {
+			mockState.chunks = [
+				{
+					id: "chatcmpl-usage-presence",
+					choices: [{ delta: {}, finish_reason: "stop" }],
+					usage: testCase.usage,
+				},
+			];
+
+			const response = await streamSimple(
+				model,
+				{ messages: [{ role: "user", content: "Reply.", timestamp: Date.now() }] },
+				{ apiKey: "test" },
+			).result();
+
+			expect(response.usage).toMatchObject(testCase.expectedUsage);
+			expect(response.usage.fieldPresence).toEqual(testCase.expectedPresence);
+		}
 	});
 
 	it("preserves prompt_tokens_details cache read/write fields from chunk usage", async () => {

@@ -1109,17 +1109,36 @@ function convertTools(
 
 function parseChunkUsage(
 	rawUsage: {
-		prompt_tokens?: number;
-		completion_tokens?: number;
-		prompt_cache_hit_tokens?: number;
-		prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
-		completion_tokens_details?: { reasoning_tokens?: number };
+		prompt_tokens?: number | null;
+		completion_tokens?: number | null;
+		total_tokens?: number | null;
+		prompt_cache_hit_tokens?: number | null;
+		prompt_tokens_details?: { cached_tokens?: number | null; cache_write_tokens?: number | null } | null;
+		completion_tokens_details?: { reasoning_tokens?: number | null } | null;
 	},
 	model: Model<"openai-completions">,
 ): AssistantMessage["usage"] {
-	const promptTokens = rawUsage.prompt_tokens || 0;
-	const cacheReadTokens = rawUsage.prompt_tokens_details?.cached_tokens ?? rawUsage.prompt_cache_hit_tokens ?? 0;
-	const cacheWriteTokens = rawUsage.prompt_tokens_details?.cache_write_tokens || 0;
+	const reportedPromptTokens = rawUsage.prompt_tokens;
+	const reportedCompletionTokens = rawUsage.completion_tokens;
+	const reportedTotalTokens = rawUsage.total_tokens;
+	const reportedCacheReadTokens = rawUsage.prompt_tokens_details?.cached_tokens;
+	const legacyCacheReadTokens = rawUsage.prompt_cache_hit_tokens;
+	const reportedCacheWriteTokens = rawUsage.prompt_tokens_details?.cache_write_tokens;
+	const reportedReasoningTokens = rawUsage.completion_tokens_details?.reasoning_tokens;
+	const hasPromptTokens = typeof reportedPromptTokens === "number";
+	const hasCompletionTokens = typeof reportedCompletionTokens === "number";
+	const hasTotalTokens = typeof reportedTotalTokens === "number";
+	const hasCacheReadTokens = typeof reportedCacheReadTokens === "number" || typeof legacyCacheReadTokens === "number";
+	const hasCacheWriteTokens = typeof reportedCacheWriteTokens === "number";
+	const hasReasoningTokens = typeof reportedReasoningTokens === "number";
+	const promptTokens = hasPromptTokens ? reportedPromptTokens : 0;
+	const cacheReadTokens =
+		typeof reportedCacheReadTokens === "number"
+			? reportedCacheReadTokens
+			: typeof legacyCacheReadTokens === "number"
+				? legacyCacheReadTokens
+				: 0;
+	const cacheWriteTokens = hasCacheWriteTokens ? reportedCacheWriteTokens : 0;
 
 	// Follow documented OpenAI/OpenRouter semantics: cached_tokens is cache-read
 	// tokens (hits). OpenAI does not document or emit cache_write_tokens, but
@@ -1131,14 +1150,24 @@ function parseChunkUsage(
 	// https://github.com/antirez/ds4/pull/29
 	const input = Math.max(0, promptTokens - cacheReadTokens - cacheWriteTokens);
 	// OpenAI completion_tokens already includes reasoning_tokens.
-	const outputTokens = rawUsage.completion_tokens || 0;
+	const outputTokens = hasCompletionTokens ? reportedCompletionTokens : 0;
+	const computedTotalTokens = input + outputTokens + cacheReadTokens + cacheWriteTokens;
 	const usage: AssistantMessage["usage"] = {
 		input,
 		output: outputTokens,
 		cacheRead: cacheReadTokens,
 		cacheWrite: cacheWriteTokens,
-		reasoning: rawUsage.completion_tokens_details?.reasoning_tokens || 0,
-		totalTokens: input + outputTokens + cacheReadTokens + cacheWriteTokens,
+		reasoning: hasReasoningTokens ? reportedReasoningTokens : 0,
+		totalTokens: hasTotalTokens ? reportedTotalTokens : computedTotalTokens,
+		fieldPresence: {
+			input: hasPromptTokens,
+			output: hasCompletionTokens,
+			cacheRead: hasCacheReadTokens,
+			cacheWrite: hasCacheWriteTokens,
+			cacheWrite1h: false,
+			reasoning: hasReasoningTokens,
+			totalTokens: hasTotalTokens,
+		},
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	};
 	calculateCost(model, usage);
