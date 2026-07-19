@@ -1,8 +1,12 @@
 {
-	"name": "@earendil-works/pi-ai",
-	"version": "0.80.3",
+	"name": "@sportai/pi-ai",
+	"version": "0.80.3-sport.1",
 	"description": "Unified LLM API with automatic model discovery and provider configuration",
 	"type": "module",
+	"publishConfig": {
+		"access": "public",
+		"registry": "https://registry.npmjs.org"
+	},
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"sideEffects": [
@@ -78,7 +82,7 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/earendil-works/pi.git",
+		"url": "git+https://github.com/StormForgeVentures/pi.git",
 		"directory": "packages/ai"
 	},
 	"engines": {
