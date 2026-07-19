@@ -354,6 +354,21 @@ export interface ToolCall {
 	thoughtSignature?: string; // Google-specific: opaque signature for reusing thought context
 }
 
+/**
+ * Whether each normalized usage category was present as a numeric field in the
+ * provider response. A false value distinguishes an omitted field from an
+ * explicitly reported zero without retaining the raw response payload.
+ */
+export interface UsageFieldPresence {
+	input: boolean;
+	output: boolean;
+	cacheRead: boolean;
+	cacheWrite: boolean;
+	cacheWrite1h: boolean;
+	reasoning: boolean;
+	totalTokens: boolean;
+}
+
 export interface Usage {
 	input: number;
 	output: number;
@@ -368,6 +383,8 @@ export interface Usage {
 	 */
 	reasoning?: number;
 	totalTokens: number;
+	/** Raw provider field-presence facts for adapters that preserve them. */
+	fieldPresence?: UsageFieldPresence;
 	cost: {
 		input: number;
 		output: number;

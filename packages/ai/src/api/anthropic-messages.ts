@@ -28,6 +28,7 @@ import type {
 	Tool,
 	ToolCall,
 	ToolResultMessage,
+	UsageFieldPresence,
 } from "../types.ts";
 import { splitDeferredTools } from "../utils/deferred-tools.ts";
 import { AssistantMessageEventStream } from "../utils/event-stream.ts";
@@ -506,6 +507,16 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 			stopReason: "stop",
 			timestamp: Date.now(),
 		};
+		const usageFieldPresence: UsageFieldPresence = {
+			input: false,
+			output: false,
+			cacheRead: false,
+			cacheWrite: false,
+			cacheWrite1h: false,
+			reasoning: false,
+			totalTokens: false,
+		};
+		output.usage.fieldPresence = usageFieldPresence;
 
 		try {
 			let client: Anthropic;
@@ -562,13 +573,27 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 			for await (const event of iterateAnthropicEvents(response, options?.signal)) {
 				if (event.type === "message_start") {
 					output.responseId = event.message.id;
+					const rawUsage = event.message.usage as typeof event.message.usage & {
+						cache_creation?: { ephemeral_1h_input_tokens?: number | null } | null;
+						output_tokens_details?: { thinking_tokens?: number | null } | null;
+					};
+					usageFieldPresence.input ||= typeof rawUsage.input_tokens === "number";
+					usageFieldPresence.output ||= typeof rawUsage.output_tokens === "number";
+					usageFieldPresence.cacheRead ||= typeof rawUsage.cache_read_input_tokens === "number";
+					usageFieldPresence.cacheWrite ||= typeof rawUsage.cache_creation_input_tokens === "number";
+					usageFieldPresence.cacheWrite1h ||=
+						typeof rawUsage.cache_creation?.ephemeral_1h_input_tokens === "number";
+					usageFieldPresence.reasoning ||= typeof rawUsage.output_tokens_details?.thinking_tokens === "number";
 					// Capture initial token usage from message_start event
 					// This ensures we have input token counts even if the stream is aborted early
-					output.usage.input = event.message.usage.input_tokens || 0;
-					output.usage.output = event.message.usage.output_tokens || 0;
-					output.usage.cacheRead = event.message.usage.cache_read_input_tokens || 0;
-					output.usage.cacheWrite = event.message.usage.cache_creation_input_tokens || 0;
-					output.usage.cacheWrite1h = event.message.usage.cache_creation?.ephemeral_1h_input_tokens || 0;
+					output.usage.input = rawUsage.input_tokens || 0;
+					output.usage.output = rawUsage.output_tokens || 0;
+					output.usage.cacheRead = rawUsage.cache_read_input_tokens || 0;
+					output.usage.cacheWrite = rawUsage.cache_creation_input_tokens || 0;
+					output.usage.cacheWrite1h = rawUsage.cache_creation?.ephemeral_1h_input_tokens || 0;
+					if (typeof rawUsage.output_tokens_details?.thinking_tokens === "number") {
+						output.usage.reasoning = rawUsage.output_tokens_details.thinking_tokens;
+					}
 					// Anthropic doesn't provide total_tokens, compute from components
 					output.usage.totalTokens =
 						output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
@@ -704,23 +729,36 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 					// Only update usage fields if present (not null).
 					// Preserves input_tokens from message_start when proxies omit it in message_delta.
 					if (event.usage) {
-						if (event.usage.input_tokens != null) {
-							output.usage.input = event.usage.input_tokens;
+						const rawUsage = event.usage as typeof event.usage & {
+							cache_creation?: { ephemeral_1h_input_tokens?: number | null } | null;
+							output_tokens_details?: { thinking_tokens?: number | null } | null;
+						};
+						usageFieldPresence.input ||= typeof rawUsage.input_tokens === "number";
+						usageFieldPresence.output ||= typeof rawUsage.output_tokens === "number";
+						usageFieldPresence.cacheRead ||= typeof rawUsage.cache_read_input_tokens === "number";
+						usageFieldPresence.cacheWrite ||= typeof rawUsage.cache_creation_input_tokens === "number";
+						usageFieldPresence.cacheWrite1h ||=
+							typeof rawUsage.cache_creation?.ephemeral_1h_input_tokens === "number";
+						usageFieldPresence.reasoning ||= typeof rawUsage.output_tokens_details?.thinking_tokens === "number";
+						if (rawUsage.input_tokens != null) {
+							output.usage.input = rawUsage.input_tokens;
 						}
-						if (event.usage.output_tokens != null) {
-							output.usage.output = event.usage.output_tokens;
+						if (rawUsage.output_tokens != null) {
+							output.usage.output = rawUsage.output_tokens;
 						}
-						if (event.usage.cache_read_input_tokens != null) {
-							output.usage.cacheRead = event.usage.cache_read_input_tokens;
+						if (rawUsage.cache_read_input_tokens != null) {
+							output.usage.cacheRead = rawUsage.cache_read_input_tokens;
 						}
-						if (event.usage.cache_creation_input_tokens != null) {
-							output.usage.cacheWrite = event.usage.cache_creation_input_tokens;
+						if (rawUsage.cache_creation_input_tokens != null) {
+							output.usage.cacheWrite = rawUsage.cache_creation_input_tokens;
+						}
+						if (rawUsage.cache_creation?.ephemeral_1h_input_tokens != null) {
+							output.usage.cacheWrite1h = rawUsage.cache_creation.ephemeral_1h_input_tokens;
 						}
 						// Anthropic reports reasoning tokens in `output_tokens_details.thinking_tokens` on the
 						// final message_delta usage (a subset of output_tokens). SDK 0.91.1 omits the field from
 						// its Usage type, so read it through a narrow cast. Verified against the live API.
-						const thinkingTokens = (event.usage as { output_tokens_details?: { thinking_tokens?: number } })
-							.output_tokens_details?.thinking_tokens;
+						const thinkingTokens = rawUsage.output_tokens_details?.thinking_tokens;
 						if (thinkingTokens != null) {
 							output.usage.reasoning = thinkingTokens;
 						}
